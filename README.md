@@ -2,11 +2,15 @@
 
 A book reader for the Nintendo DSi. It reads `.txt` files; PDFs are converted to text on your computer with `tools/pdf2txt.py`.
 
-Current version: **1.0**
+Current version: **2.0**
+
+![Preview (simulated)](preview.png)
 
 ## Features
-- Book list and page turning with the buttons
-- Press B to save your place and exit
+- Sideways, two-page book view
+- Tap or swipe to turn pages
+- Automatic bookmarks
+- Bookshelf menu
 
 ## Build
 Install BlocksDS with the Wonderful Toolchain, then run:

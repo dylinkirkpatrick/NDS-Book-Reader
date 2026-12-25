@@ -18,7 +18,7 @@ cd "$project"
 sed -i \
   -e 's/^NAME[[:space:]]*:=.*/NAME\t\t:= bookreader/' \
   -e 's/^GAME_TITLE[[:space:]]*:=.*/GAME_TITLE\t:= DSi Book Reader/' \
-  -e 's/^GAME_SUBTITLE[[:space:]]*:=.*/GAME_SUBTITLE\t:= Version 1.0/' \
+  -e 's/^GAME_SUBTITLE[[:space:]]*:=.*/GAME_SUBTITLE\t:= Version 2.0/' \
   -e 's/^GAME_AUTHOR[[:space:]]*:=.*/GAME_AUTHOR\t:= Dylin Kirkpatrick/' \
   -e 's/^GFXDIRS[[:space:]]*:=.*/GFXDIRS\t\t:=/' \
   -e 's/^BINDIRS[[:space:]]*:=.*/BINDIRS\t\t:=/' \

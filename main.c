@@ -1,129 +1,375 @@
-// DSi Book Reader 1.0 by Dylin Kirkpatrick
-// Reads .txt files from /books on the SD card.
-// Built with BlocksDS (Wonderful Toolchain).
+// DSi Book Reader 2.0 by Dylin Kirkpatrick
+// Reads .txt files from /books on the SD card. Built with BlocksDS.
+// Hold the DSi like a book: top screen on the left, touch screen on the right.
 #include <nds.h>
 #include <fat.h>
 #include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-#define APP_NAME "DSi Book Reader"
-#define APP_VERSION "1.0"
-#define APP_AUTHOR "Dylin Kirkpatrick"
-
-#define COLS 31          // text columns used (screen is 32)
-#define ROWS 24          // rows per screen
+#define APP_VERSION "2.0"
+#define PAGE_W 192          // each screen is one upright page
+#define PAGE_H 256
+#define MARGIN 11
+#define TEXT_W (PAGE_W - 2 * MARGIN)
+#define LINE_H 15
+#define TEXT_TOP 12
+#define TEXT_BOTTOM 236
 #define MAX_BOOKS 100
-#define MAX_PAGES 20000
+#define PER_SHELF 7
+#define MAX_SPREADS 20000
+#define MAX_BOOK_SIZE (2 * 1024 * 1024)
 
-static PrintConsole top, bottom;
+#define COL(r, g, b) ((u16)(RGB15(r, g, b) | BIT(15)))
+#define PAPER  COL(30, 28, 23)
+#define INK    COL(5, 3, 2)
+#define FADED  COL(16, 12, 8)
+#define WOOD   COL(11, 6, 3)
+#define SHELF  COL(17, 10, 5)
+#define GOLD   COL(31, 25, 10)
+#define CREAM  COL(31, 30, 26)
+
+// Glyphs rasterized from DejaVuSerif.ttf
+#define GLYPH_W 12
+#define GLYPH_H 14
+static const unsigned char advance[95] = {4,4,5,9,7,10,10,3,4,4,6,9,4,4,4,4,7,7,7,7,7,7,7,7,7,7,4,4,9,9,9,6,11,8,8,8,9,8,8,9,10,4,4,8,7,11,10,9,7,9,8,8,7,9,8,11,8,7,8,4,4,4,9,6,6,7,7,6,7,7,4,7,7,4,3,7,4,10,7,7,7,7,5,6,4,7,6,9,6,6,6,7,4,7,9};
+static const char glyphs[95][GLYPH_W * GLYPH_H + 1] = {
+"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000007d00000000006c00000000004b00000000003900000000002800000000002800000000000000000000005a000000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000d0d000000000d0d000000000d0d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000003b0c20000000761d0000008ffffff6000000d08600000003b0b3000002ffffffb000000943b00000000d177000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000000080000000005dfb30000000e484b0000000e780000000003bfb300000000097e0000001b184e00000005dfd5000000000800000000000400000000000000000000",
+"0000000000000000000000000000000000000ae9001b00005a1b309300005a1b348000000bea0b1000000000754dd4000002a0c33b00000a20c33b000067004ed400000000000000000000000000000000000000",
+"000000000000000000000000000000000000007ee600000001f31b20000000c800000000067b807ff1001e01c70910002f001c8800000da117f7000003bee73ff400000000000000000000000000000000000000",
+"0000000000000000000000000000000000000d00000000000d00000000000d0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"0000000000000000000000000054000000000390000000000a30000000000f10000000001f00000000001f00000000000f10000000000a3000000000039000000000005400000000000000000000000000000000",
+"00000000000000000000000027000000000005700000000000d00000000000b40000000000b60000000000b60000000000b40000000000d100000000057000000000270000000000000000000000000000000000",
+"0000000000000000000000000000000000000091000000007794a200000005eb100000007794a2000000009100000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000c00000000000c00000000000c00000000cffffff10000000c00000000000c00000000000c0000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a50000000000d2000000000560000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008ff400000000000000000000000000000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e6000000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000000580000000000930000000000d0000000000490000000000940000000000c00000000003a0000000000850000000000c10000000000000000000000000000000000",
+"00000000000000000000000000000000000002cfc20000000b818b0000002f101f1000003d000e3000003d000e3000002f101f1000000b818b00000002cfc2000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000028f10000000052f10000000001f10000000001f10000000001f10000000001f10000000001f1000000007fff7000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000007deb20000003a11ba00000000006b0000000000940000000006700000000067000000000670090000003ffffe000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000004cfc40000000c207c000000000189000000006fb100000000017c00000000000f2000002b106e10000006dec4000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000008e00000000047e00000000252e00000001502e00000008fffff7000000002e00000000002e0000000007fff300000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000bfff800000008000000000008000000000009bec30000000a417e00000000000f2000001c217e00000005cec3000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000019ed500000009a12c0000001e10000000003e8ed50000003f614e2000002f100d4000000c714e20000002bed5000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000001fffff20000018000b0000000000660000000000b0000000000480000000000a20000000002a00000000008400000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000005dfd40000000e505e0000000c505c00000003dfd20000001d515d1000003e000e3000001f515f10000005dfd5000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000005deb20000002e417b0000004d001f1000002f417f30000005de8e20000000002e1000000c21a800000005de91000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000a60000000000000000000000000000000000000000000000a6000000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000960000000000000000000000000000000000000000000000a50000000000d2000000000560000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000016c10000005ad82000008d94000000008d9400000000005ad8200000000016c1000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000000000000000cffffff10000000000000000cffffff1000000000000000000000000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000000a8200000000016cb6100000000038da0000000038da0000016cc61000000a8200000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000008ed600000004913e30000000000c50000000017e100000000ac4000000000a00000000000000000000000c300000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000017dfea200001ca3115b4000980000009001d02ce7c06204b0a715c06204a0a715c4a001d02ce7ea2000a800000000001c9301520000018dfd60000000000000000",
+"000000000000000000000000000000000000000b90000000002ce10000000083d600000000a07d00000005601f4000000bffffa000002a0005f10000ff300dff1000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006ffffd50000006b017e0000006b007d0000006fffd30000006b004e2000006b000d5000006b004f300006ffffd700000000000000000000000000000000000000000",
+"000000000000000000000000000000000000007dfc71000009c3028800002f20000000005e00000000005e00000000002f200000000009c302a70000006dfd700000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006fffeb50000006b026e6000006b0006e000006b0002f200006b0002f200006b0006e000006b026e600006fffeb400000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006ffffff1000006b00091000006b00000000006ffff00000006b00000000006b00000000006b0008200006ffffff20000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006ffffff3000006b00073000006b00000000006ffff20000006b00000000006b00000000006b0000000006fff00000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000007dfd81000009c3017a00002f20000000005e00000000005e000afe00002f20003e000009c3117d0000007dfe920000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006ffb02fff00006b0002f000006b0002f000006ffffff000006b0002f000006b0002f000006b0002f00006ffb02fff000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006ffb0000000006b00000000006b00000000006b00000000006b00000000006b00000000006b0000000006ffb00000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000007ffe0000000003d00000000003d00000000003d00000000003d00000000003d00000000003d00000000003d00000000017b000000000ed3000000000000000000000",
+"0000000000000000000000000000000000006ffb0bff000006b00760000006b19300000006dc1000000006cd9000000006b2db10000006b02dc100006ffb02df6000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006ffb0000000006b00000000006b00000000006b00000000006b00000000006b00000000006b0009100006ffffff10000000000000000000000000000000000000000",
+"0000000000000000000000000000000000007ff20000bfb006ea0004ea00067f300b8a00064aa0477a000642e3a07a0006408d507a00064016007a006ff50007ffa0000000000000000000000000000000000000",
+"0000000000000000000000000000000000007fd100aff20006fc00091000067e900910000644f609100006407f39100006400ada1000064000cf10007ff5002e1000000000000000000000000000000000000000",
+"000000000000000000000000000000000000006dfd70000009c313c900002f20002f20005e00000d50005e00000d50002f20002f200009c313c90000006ded700000000000000000000000000000000000000000",
+"0000000000000000000000000000000000006ffffc20000006b019c0000006b004f0000006b019c0000006fffc20000006b00000000006b0000000006ffe00000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000006dfd80000009c313ca00002f20002f20005e00000d50005e00000d50002f20002f200009c313c80000007dfd60000000002c200000000004c40000000000000000",
+"0000000000000000000000000000000000006ffffd40000006b007e0000006b002f1000006b007d0000006fffc10000006b02c60000006b003e300006ffd009f8000000000000000000000000000000000000000",
+"00000000000000000000000000000000000004ced60000000e50195000000f200000000008ea610000000038de400000000008a000000d201a90000004beea100000000000000000000000000000000000000000",
+"000000000000000000000000000000000000dffffff40000a00d30740000000d30000000000d30000000000d30000000000d30000000000d3000000000eff4000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000007ffa00efc0000790000a00000790000a00000790000a000007a0000a000006b0000a000002f511870000005dfd900000000000000000000000000000000000000000",
+"000000000000000000000000000000000000ffc004ff20002f20008200000b8000a0000004e00550000000d50a000000007c37000000001fb1000000000aa0000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000eff00a700ff41e200eb004500b6039f1081006b073d5090002f1a089270000c6804d7200008e400eb000003e000a8000000000000000000000000000000000000000",
+"000000000000000000000000000000000000eff43ff600000ab00820000001d755000000003e90000000002be100000000919b00000008200c800000efb06ffc0000000000000000000000000000000000000000",
+"000000000000000000000000000000000000ffd00ff500001e400640000005e127000000009a90000000001e40000000000d30000000000d3000000000eff3000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000005fffffd0000055001c3000000000a60000000006a0000000003c1000000001c3000000000a60007300005ffffff30000000000000000000000000000000000000000",
+"0000000000000000000000001ff7000000001f00000000001f00000000001f00000000001f00000000001f00000000001f00000000001f00000000001f00000000001ff700000000000000000000000000000000",
+"000000000000000000000000000000000000c100000000008500000000003a00000000000c000000000009400000000004900000000000d000000000009300000000005800000000000000000000000000000000",
+"0000000000000000000000002ff50000000000a50000000000a50000000000a50000000000a50000000000a50000000000a50000000000a50000000000a5000000002ff500000000000000000000000000000000",
+"0000000000000000000000000000000000000006f9000000006c2a900000059000780000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffff8000000",
+"000000000000000000000000095000000000009100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000000000000000000000000000004ee8000000000009400000009eff50000005c10950000005d11c50000000aebbf400000000000000000000000000000000000000000",
+"000000000000000000000000af40000000000b40000000000b40000000000b7de60000000ba13e2000000b400b6000000b400b6000000ba13e200000af7de6000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000000000000000000000000000005de910000002e40770000006b00000000006b00000000002e418700000005dea1000000000000000000000000000000000000000000",
+"0000000000000000000000000002fc00000000003c00000000003c00000006ed7c0000002f419c0000006b004c0000006b004c0000002e419c00000006ed7fb00000000000000000000000000000000000000000",
+"00000000000000000000000000000000000000000000000000000000000005dea10000002d207a0000006ffffd0000006b00000000002e416a00000005deb1000000000000000000000000000000000000000000",
+"00000000000000000000000003dfb00000000970000000000a50000000009ffe000000000a50000000000a50000000000a50000000000a50000000009ff900000000000000000000000000000000000000000000",
+"00000000000000000000000000000000000000000000000000000000000006ed7fb000002f419c0000006b004c0000006b004c0000002e419c00000006ed7b0000000b119900000005dea1000000000000000000",
+"0000000000000000000000009f50000000000a50000000000a50000000000a7de50000000aa16c0000000a502d0000000a501d0000000a501d0000008ff3efc00000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000b20000000000000000000009f50000000000a50000000000a50000000000a50000000000a50000000009ff400000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000b30000000000000000000009f50000000000a50000000000a50000000000a50000000000a50000000000a50000000000b5000000000fb1000000000000000000000",
+"000000000000000000000000af40000000000b40000000000b40000000000b42ff6000000b42910000000b8d100000000b78a00000000b40a80000009ff3ffb00000000000000000000000000000000000000000",
+"000000000000000000000000af40000000000b40000000000b40000000000b40000000000b40000000000b40000000000b40000000000b4000000000aff300000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000009f7dd39e90000aa17d31e2000a503c00b3000a503c00b4000a503c00b4008ff4ffa9ff20000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000009f7de50000000aa16c0000000a502d0000000a501d0000000a501d0000008ff3efc00000000000000000000000000000000000000000",
+"00000000000000000000000000000000000000000000000000000000000005dea10000002e419b0000006b002f0000006b002f0000002e419b00000005deb2000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000000000000000000000000000af7de60000000ba13e2000000b400b6000000b400b6000000ba13e2000000b7de60000000b4000000000aff300000000000000000000",
+"00000000000000000000000000000000000000000000000000000000000006ed7fb000002f419c0000006b004c0000006b004c0000002e419c00000006ed7c00000000003c0000000002ffb00000000000000000",
+"0000000000000000000000000000000000000000000000000000000000009f9df40000000a91000000000a50000000000a50000000000a50000000008ff700000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000001aec300000005b12b00000002c83000000000049b00000006702f000000019ee70000000000000000000000000000000000000000000",
+"0000000000000000000000000000000000000c30000000000c3000000000afff100000000c30000000000c30000000000c30000000000b584000000006ec00000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000000000000000000000000000bf32fb0000000c304b0000000c304b0000000c304b0000000b719b00000004ed7fa00000000000000000000000000000000000000000",
+"000000000000000000000000000000000000000000000000000000000000ff90ef3000003d00550000000b50a000000005b27000000000da10000000007a00000000000000000000000000000000000000000000",
+"000000000000000000000000000000000000000000000000000000000000cfc0860cf4001e10db0270000a539f17200005a72b59000001ea06c7000000a701f20000000000000000000000000000000000000000",
+"000000000000000000000000000000000000000000000000000000000000dfa6fc0000000b628000000001da10000000009d200000000824c1000000cf68ff100000000000000000000000000000000000000000",
+"000000000000000000000000000000000000000000000000000000000000ff90ef3000002d00550000000b509000000005b27000000000da10000000007900000000007200000000af8000000000000000000000",
+"0000000000000000000000000000000000000000000000000000000000006ffff3000000630670000000003a0000000001b1000000000a20360000007ffff6000000000000000000000000000000000000000000",
+"0000000000000000000000000006e9000000000d30000000000e10000000000e10000000003e0000000009f500000000004e00000000000e10000000000e100000000009e9000000000000000000000000000000",
+"000000000000000000000000000000000000094000000000094000000000094000000000094000000000094000000000094000000000094000000000094000000000094000000000094000000000094000000000",
+"00000000000000000000000009e600000000003d00000000001e00000000001e00000000000e300000000005f9000000000e30000000001e00000000001e0000000009e900000000000000000000000000000000",
+"00000000000000000000000000000000000000000000000000000000000000000000000000000000000004ce9218100007217dd60000000000000000000000000000000000000000000000000000000000000000",
+};
+
+static u16 back[2][256 * 192];   // 0 = left page, 1 = right page
+static u16 *screen[2];
 static char books[MAX_BOOKS][256];
-static long pages[MAX_PAGES];   // file offset where each page starts
+static int book_count;
+static char *text;
+static long text_len;
+static long spreads[MAX_SPREADS];
 
-// Read one character, turning UTF-8 punctuation into plain ASCII
-static int next_char(FILE *f)
+// ---------- drawing (page coordinates, rotated onto the screen) ----------
+
+static void pixel(int page, int x, int y, u16 color)
 {
-    int c = fgetc(f);
-    if (c == EOF || c < 0x80) return c;
-
-    int extra = (c >= 0xF0) ? 3 : (c >= 0xE0) ? 2 : (c >= 0xC0) ? 1 : 0;
-    long cp = c & (0x3F >> extra);
-    for (int i = 0; i < extra; i++)
-        cp = (cp << 6) | (fgetc(f) & 0x3F);
-
-    if (cp == 0xFEFF) return next_char(f);          // byte order mark
-    if (cp == 0x2018 || cp == 0x2019) return '\'';
-    if (cp == 0x201C || cp == 0x201D) return '"';
-    if (cp == 0x2013 || cp == 0x2014) return '-';
-    if (cp == 0x2026) return '.';
-    if (cp == 0x00A0) return ' ';
-    return '?';
+    if (x >= 0 && x < PAGE_W && y >= 0 && y < PAGE_H)
+        back[page][x * 256 + (255 - y)] = color;
 }
 
-static void put_line(int row, const char *text)
+static void fill(int page, int x, int y, int w, int h, u16 color)
 {
-    consoleSelect(row < ROWS ? &top : &bottom);
-    printf("\x1b[%d;0H%s", row % ROWS, text);
+    for (int i = 0; i < w; i++)
+        for (int j = 0; j < h; j++)
+            pixel(page, x + i, y + j, color);
 }
 
-// Lay out one page starting at 'start'. Returns where the next page starts.
-// Returns -1 if this is the last page.
-static long layout(FILE *f, long start, bool draw)
+static u16 mix(u16 under, u16 over, int a)     // a: 0..15
 {
-    char line[COLS + 1] = "", word[COLS + 1];
-    int row = 0, len = 0, newlines = 0;
+    int r = ((under & 31) * (15 - a) + (over & 31) * a) / 15;
+    int g = (((under >> 5) & 31) * (15 - a) + ((over >> 5) & 31) * a) / 15;
+    int b = (((under >> 10) & 31) * (15 - a) + ((over >> 10) & 31) * a) / 15;
+    return COL(r, g, b);
+}
 
-    fseek(f, start, SEEK_SET);
+static int glyph_index(char c)
+{
+    return (c < 32 || c > 126) ? '?' - 32 : c - 32;
+}
 
-    while (row < ROWS * 2) {
-        long word_start = ftell(f);
-        int c = next_char(f);
+static int text_width(const char *s)
+{
+    int w = 0;
+    while (*s) w += advance[glyph_index(*s++)];
+    return w;
+}
 
-        if (c == EOF) break;
-        if (c == '\n') {
-            // A blank line is a paragraph break; a single newline is a space
-            if (++newlines == 2) {
-                if (len) {
-                    if (draw) put_line(row, line);
-                    row++;
-                    len = 0;
-                    line[0] = 0;
+static void draw_text(int page, int x, int y, const char *s, u16 color)
+{
+    for (; *s; s++) {
+        int g = glyph_index(*s);
+        for (int j = 0; j < GLYPH_H; j++)
+            for (int i = 0; i < GLYPH_W; i++) {
+                char h = glyphs[g][j * GLYPH_W + i];
+                int a = h <= '9' ? h - '0' : h - 'a' + 10;
+                int px = x + i, py = y + j;
+                if (a && px >= 0 && px < PAGE_W && py >= 0 && py < PAGE_H) {
+                    u16 *p = &back[page][px * 256 + (255 - py)];
+                    *p = mix(*p, color, a);
                 }
-                if (row > 0) row++;
             }
-            continue;
-        }
-        if (c == ' ' || c == '\t' || c == '\r') continue;
-        newlines = 0;
-
-        // Collect the rest of the word
-        int n = 0;
-        word[n++] = c;
-        while (n < COLS) {
-            long before = ftell(f);
-            c = next_char(f);
-            if (c == EOF) break;
-            if (c == ' ' || c == '\n' || c == '\t' || c == '\r') {
-                fseek(f, before, SEEK_SET);
-                break;
-            }
-            word[n++] = c;
-        }
-        word[n] = 0;
-
-        if (len && len + 1 + n > COLS) {
-            if (draw) put_line(row, line);
-            row++;
-            len = 0;
-            line[0] = 0;
-            if (row >= ROWS * 2) return word_start;
-        }
-        if (len) line[len++] = ' ';
-        strcpy(line + len, word);
-        len += n;
+        x += advance[g];
     }
-
-    if (row >= ROWS * 2) return ftell(f);
-    if (len && draw) put_line(row, line);
-    return -1;
 }
 
-static void clear_screens(void)
+static void draw_centered(int page, int y, const char *s, u16 color)
 {
-    consoleSelect(&top);
-    consoleClear();
-    consoleSelect(&bottom);
-    consoleClear();
+    draw_text(page, (PAGE_W - text_width(s)) / 2, y, s, color);
 }
 
-static u32 wait_key(void)
+static void show(void)
 {
+    swiWaitForVBlank();
+    for (int i = 0; i < 2; i++) {
+        DC_FlushRange(back[i], sizeof(back[i]));
+        dmaCopy(back[i], screen[i], sizeof(back[i]));
+    }
+}
+
+static void paper(int page)
+{
+    fill(page, 0, 0, PAGE_W, PAGE_H, PAPER);
+    // soft shadow along the spine
+    for (int i = 0; i < 8; i++)
+        fill(page, page == 0 ? PAGE_W - 1 - i : i, 0, 1, PAGE_H,
+             mix(PAPER, FADED, 9 - i));
+}
+
+static void message(const char *a, const char *b)
+{
+    paper(0);
+    paper(1);
+    draw_centered(0, 112, a, INK);
+    draw_centered(1, 112, b, INK);
+    show();
+}
+
+// ---------- input ----------
+
+enum { NONE, NEXT, PREV, UP, DOWN, OPEN, BACK, TAP };
+
+// Directions are as you see them with the DSi held sideways
+static int get_input(int *tx, int *ty)
+{
+    static int down_x, down_y, last_x, last_y;
+    static bool touching;
+
     while (1) {
         swiWaitForVBlank();
         scanKeys();
         u32 k = keysDown();
-        if (k) return k;
+
+        if (keysHeld() & KEY_TOUCH) {
+            touchPosition t;
+            touchRead(&t);
+            last_x = t.py;
+            last_y = 255 - t.px;
+            if (!touching) {
+                touching = true;
+                down_x = last_x;
+                down_y = last_y;
+            }
+        } else if (touching) {
+            touching = false;
+            *tx = last_x;
+            *ty = last_y;
+            if (last_x - down_x < -30) return NEXT;   // swipe left
+            if (last_x - down_x > 30) return PREV;    // swipe right
+            return TAP;
+        }
+
+        if (k & KEY_A) return OPEN;
+        if (k & KEY_B) return BACK;
+        if (k & (KEY_DOWN | KEY_R)) return NEXT;
+        if (k & (KEY_UP | KEY_Y | KEY_L)) return PREV;
+        if (k & KEY_RIGHT) return UP;
+        if (k & KEY_LEFT) return DOWN;
+    }
+}
+
+// ---------- page layout ----------
+
+// Lay out one page from 'pos' and return where the following page starts
+static long layout(int page, long pos, bool draw)
+{
+    int y = TEXT_TOP, x = 0, newlines = 0;
+
+    while (pos < text_len) {
+        char c = text[pos];
+        if (c == '\n' || c == ' ' || c == '\r' || c == '\t') {
+            if (c == '\n') newlines++;
+            pos++;
+            continue;
+        }
+
+        // collect the next word, splitting any that is wider than the page
+        char word[64];
+        int n = 0, w = 0;
+        while (pos + n < text_len && n < 63) {
+            char d = text[pos + n];
+            if (d == ' ' || d == '\n' || d == '\r' || d == '\t') break;
+            if (w + advance[glyph_index(d)] > TEXT_W - 10) break;
+            w += advance[glyph_index(d)];
+            word[n++] = d;
+        }
+        word[n] = 0;
+
+        bool paragraph = newlines >= 2;
+        int space = advance[0];
+        if (paragraph && (x > 0 || y > TEXT_TOP)) {
+            y += (x > 0 ? LINE_H : 0) + 5;
+            x = 10;                         // first-line indent
+        } else if (x > 0 && x + space + w > TEXT_W) {
+            y += LINE_H;
+            x = 0;
+        } else if (x > 0) {
+            x += space;
+        }
+        if (y + LINE_H > TEXT_BOTTOM) return pos;
+
+        if (draw) draw_text(page, MARGIN + x, y, word, INK);
+        x += w;
+        pos += n;
+        newlines = 0;
+    }
+    return text_len;
+}
+
+// ---------- reading ----------
+
+// Load a book into memory, turning UTF-8 punctuation into plain ASCII
+static bool load_book(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    rewind(f);
+    if (size <= 0 || size > MAX_BOOK_SIZE || !(text = malloc(size))) {
+        fclose(f);
+        return false;
+    }
+    size = fread(text, 1, size, f);
+    fclose(f);
+
+    long out = 0;
+    for (long i = 0; i < size; ) {
+        unsigned char c = text[i++];
+        if (c < 0x80) { text[out++] = c; continue; }
+        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        long cp = c & (0x3F >> extra);
+        for (int j = 0; j < extra && i < size; j++)
+            cp = (cp << 6) | (text[i++] & 0x3F);
+        if (cp == 0xFEFF) continue;
+        text[out++] = (cp == 0x2018 || cp == 0x2019) ? '\'' :
+                      (cp == 0x201C || cp == 0x201D) ? '"' :
+                      (cp == 0x2013 || cp == 0x2014) ? '-' :
+                      (cp == 0x2026) ? '.' : (cp == 0xA0) ? ' ' : '?';
+    }
+    text_len = out;
+    return true;
+}
+
+static void draw_spread(int s, int total)
+{
+    long pos = spreads[s];
+    for (int page = 0; page < 2; page++) {
+        char number[24];
+        paper(page);
+        pos = layout(page, pos, true);
+        snprintf(number, sizeof(number), "%d / %d", s * 2 + page + 1, total * 2);
+        draw_centered(page, 238, number, FADED);
+    }
+}
+
+static void save_mark(const char *path, long pos)
+{
+    FILE *m = fopen(path, "w");
+    if (m) {
+        fprintf(m, "%ld", pos);
+        fclose(m);
     }
 }
 
@@ -133,8 +379,20 @@ static void read_book(const char *name)
     snprintf(path, sizeof(path), "/books/%s", name);
     snprintf(mark, sizeof(mark), "%s.pos", path);
 
-    FILE *f = fopen(path, "rb");
-    if (!f) return;
+    message("Opening", "your book...");
+    if (!load_book(path)) {
+        int x, y;
+        message("Can't open this book.", "Press B or tap.");
+        get_input(&x, &y);
+        return;
+    }
+
+    int total = 0;
+    long pos = 0;
+    do {
+        spreads[total++] = pos;
+        pos = layout(1, layout(0, pos, false), false);
+    } while (pos < text_len && total < MAX_SPREADS);
 
     long saved = 0;
     FILE *m = fopen(mark, "r");
@@ -142,86 +400,126 @@ static void read_book(const char *name)
         if (fscanf(m, "%ld", &saved) != 1) saved = 0;
         fclose(m);
     }
-
-    // Rebuild page positions up to the bookmark so "back" works
-    int page = 0;
-    pages[0] = 0;
-    clear_screens();
-    printf("Opening...");
-    while (pages[page] < saved && page < MAX_PAGES - 1) {
-        long next = layout(f, pages[page], false);
-        if (next < 0) break;
-        pages[++page] = next;
-    }
+    int s = 0;
+    while (s + 1 < total && spreads[s + 1] <= saved) s++;
 
     while (1) {
-        clear_screens();
-        long next = layout(f, pages[page], true);
-        u32 k = wait_key();
+        int x, y;
+        draw_spread(s, total);
+        show();
 
-        if ((k & (KEY_A | KEY_R | KEY_RIGHT)) && next >= 0 && page < MAX_PAGES - 1)
-            pages[++page] = next;
-        else if ((k & (KEY_Y | KEY_L | KEY_LEFT)) && page > 0)
-            page--;
-        else if (k & KEY_B) {
-            m = fopen(mark, "w");
-            if (m) {
-                fprintf(m, "%ld", pages[page]);
-                fclose(m);
-            }
-            break;
-        }
+        int in = get_input(&x, &y);
+        if (in == TAP) in = x > PAGE_W / 2 ? NEXT : PREV;
+        if (in == BACK) break;
+
+        int old = s;
+        if ((in == NEXT || in == OPEN) && s + 1 < total) s++;
+        if (in == PREV && s > 0) s--;
+        if (s != old) save_mark(mark, spreads[s]);   // automatic bookmark
     }
-    fclose(f);
+    free(text);
+    text = NULL;
+}
+
+// ---------- bookshelf ----------
+
+// Book title without ".txt", shortened to fit
+static void title_of(const char *name, char *out, size_t size, int width)
+{
+    snprintf(out, size, "%s", name);
+    char *dot = strrchr(out, '.');
+    if (dot) *dot = 0;
+    if (text_width(out) <= width) return;
+    size_t n = strlen(out);
+    while (n > 1) {
+        out[--n] = 0;
+        if (text_width(out) + text_width("...") <= width) break;
+    }
+    snprintf(out + n, size - n, "...");
+}
+
+static void draw_shelf(int sel)
+{
+    static const u16 covers[] = {
+        COL(17, 4, 4), COL(4, 11, 8), COL(5, 7, 15), COL(14, 8, 3), COL(11, 4, 11),
+    };
+
+    paper(0);
+    draw_centered(0, 30, "My Library", INK);
+    fill(0, 46, 50, 100, 1, FADED);
+    draw_centered(0, 60, "DSi Book Reader " APP_VERSION, FADED);
+    draw_centered(0, 75, "by Dylin Kirkpatrick", FADED);
+    draw_centered(0, 120, "Tap a book to open it", INK);
+    draw_centered(0, 150, "While reading:", INK);
+    draw_centered(0, 166, "tap or swipe to turn", FADED);
+    draw_centered(0, 181, "B returns to the shelf", FADED);
+    draw_centered(0, 196, "your place saves itself", FADED);
+
+    fill(1, 0, 0, PAGE_W, PAGE_H, WOOD);
+    int first = sel / PER_SHELF * PER_SHELF;
+    for (int i = first; i < book_count && i < first + PER_SHELF; i++) {
+        int y = 8 + (i - first) * 33;
+        char title[256];
+        title_of(books[i], title, sizeof(title), 150);
+        if (i == sel) fill(1, 8, y - 2, 176, 30, GOLD);
+        fill(1, 10, y, 172, 26, covers[i % 5]);
+        fill(1, 16, y, 2, 26, GOLD);
+        draw_text(1, 24, y + 6, title, CREAM);
+        fill(1, 4, y + 28, 184, 3, SHELF);
+    }
+    char count[32];
+    snprintf(count, sizeof(count), "%d of %d", sel + 1, book_count);
+    draw_centered(1, 240, count, CREAM);
+}
+
+static void find_books(void)
+{
+    DIR *dir = opendir("/books");
+    if (!dir) return;
+    struct dirent *e;
+    while ((e = readdir(dir)) && book_count < MAX_BOOKS) {
+        const char *ext = strrchr(e->d_name, '.');
+        if (e->d_name[0] != '.' && ext && strcasecmp(ext, ".txt") == 0)
+            snprintf(books[book_count++], sizeof(books[0]), "%s", e->d_name);
+    }
+    closedir(dir);
 }
 
 int main(void)
 {
-    videoSetMode(MODE_0_2D);
-    videoSetModeSub(MODE_0_2D);
+    videoSetMode(MODE_5_2D);
+    videoSetModeSub(MODE_5_2D);
     vramSetBankA(VRAM_A_MAIN_BG);
     vramSetBankC(VRAM_C_SUB_BG);
-    consoleInit(&top, 0, BgType_Text4bpp, BgSize_T_256x256, 31, 0, true, true);
-    consoleInit(&bottom, 0, BgType_Text4bpp, BgSize_T_256x256, 31, 0, false, true);
+    screen[0] = bgGetGfxPtr(bgInit(3, BgType_Bmp16, BgSize_B16_256x256, 0, 0));
+    screen[1] = bgGetGfxPtr(bgInitSub(3, BgType_Bmp16, BgSize_B16_256x256, 0, 0));
 
-    consoleSelect(&top);
     if (!fatInitDefault()) {
-        printf("Can't open the SD card.");
+        message("Can't open", "the SD card.");
         while (1) swiWaitForVBlank();
     }
-
-    int count = 0;
-    DIR *dir = opendir("/books");
-    if (dir) {
-        struct dirent *e;
-        while ((e = readdir(dir)) && count < MAX_BOOKS) {
-            const char *ext = strrchr(e->d_name, '.');
-            if (ext && strcasecmp(ext, ".txt") == 0)
-                snprintf(books[count++], sizeof(books[0]), "%s", e->d_name);
-        }
-        closedir(dir);
-    }
-    if (count == 0) {
-        printf("No .txt files in /books");
+    find_books();
+    if (book_count == 0) {
+        message("No .txt files", "found in /books");
         while (1) swiWaitForVBlank();
     }
 
     int sel = 0;
     while (1) {
-        clear_screens();
-        consoleSelect(&top);
-        printf("%s %s\nby %s\n\n", APP_NAME, APP_VERSION, APP_AUTHOR);
-        printf("Up/Down: choose   A: open\n\n");
-        printf("In a book:\n A/R: next page\n Y/L: previous page\n B: save place and exit");
+        draw_shelf(sel);
+        show();
 
-        consoleSelect(&bottom);
-        int first = sel / ROWS * ROWS;
-        for (int i = first; i < count && i < first + ROWS; i++)
-            printf("\x1b[%d;0H%c%.30s", i - first, i == sel ? '>' : ' ', books[i]);
-
-        u32 k = wait_key();
-        if (k & KEY_DOWN) sel = (sel + 1) % count;
-        if (k & KEY_UP) sel = (sel + count - 1) % count;
-        if (k & KEY_A) read_book(books[sel]);
+        int x, y;
+        int in = get_input(&x, &y);
+        if (in == UP || in == PREV) sel = (sel + book_count - 1) % book_count;
+        if (in == DOWN || in == NEXT) sel = (sel + 1) % book_count;
+        if (in == OPEN) read_book(books[sel]);
+        if (in == TAP) {
+            int i = sel / PER_SHELF * PER_SHELF + (y - 6) / 33;
+            if (y >= 6 && y < 6 + PER_SHELF * 33 && i < book_count) {
+                sel = i;
+                read_book(books[sel]);
+            }
+        }
     }
 }
